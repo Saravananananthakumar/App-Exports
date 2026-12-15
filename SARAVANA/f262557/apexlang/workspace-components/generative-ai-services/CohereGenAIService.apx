@@ -1,0 +1,17 @@
+genAIService CohereGenAIService (
+    name: CohereGenAIService
+    provider: cohere
+    endpointUrl {
+        url: https://api.cohere.ai/v2
+    }
+    authentication {
+        credentials: @credentials_for_coheregenaiservice
+    }
+    appBuilder {
+        usedByAppBuilder: true
+    }
+    advanced {
+        modelName: command-a-03-2025
+    }
+)
+

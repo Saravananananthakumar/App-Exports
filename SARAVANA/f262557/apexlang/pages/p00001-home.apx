@@ -1,0 +1,1066 @@
+page 1 (
+    name: Home
+    alias: HOME
+    title: AI Application
+    appearance {
+        pageTemplate: @standard
+        templateOptions: #DEFAULT#
+    }
+    navigationMenu {
+        overrideUserInterfaceLevel: true
+    }
+    javaScript {
+        fileUrls: #APP_FILES#pdf2zip.bundle.js
+        functionAndGlobalVariableDeclaration:
+            ```javascript-browser
+            // Starts the download of a stored ZIP (runs the "Download ZIP" process)
+            async function downloadZip(zipId) {
+              const r = await apex.server.process("GET_ZIP", { x01: zipId });
+              if (!r.success) throw new Error(r.message);
+            
+              const bin = atob(r.data);
+              const bytes = new Uint8Array(bin.length);
+              for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            
+              const url = URL.createObjectURL(new Blob([bytes], { type: "application/zip" }));
+              const a = document.createElement("a");
+              a.href = url;
+              a.download = r.filename;
+              document.body.appendChild(a);
+              a.click();
+              a.remove();
+              setTimeout(() => URL.revokeObjectURL(url), 1000);
+            }
+            
+            // Converts one PDF and stores the ZIP. Returns { zip_id, pages, zip_name }. No UI, so the agent tool can use it.
+            async function runConversion(pdfId, scale) {
+              scale = scale || 2;                                    // 2 = ~144 DPI
+              if (!pdfId || isNaN(Number(pdfId))) throw new Error("Invalid PDF id");
+            
+              const pdf = await apex.server.process("GET_PDF", { x01: pdfId });
+              if (!pdf.success) throw new Error(pdf.message);
+              const base = String(pdf.filename).replace(/\.pdf$/i, "");
+            
+              await PDF2ZIP.renderPages(pdf.data, { scale: scale, format: "png", baseName: base },
+                async function (p) {
+                  const r = await apex.server.process("SAVE_PAGE", {
+                    x01: p.page, x02: p.name, p_clob_01: p.base64
+                  });
+                  if (!r.success) throw new Error(r.message);
+                  apex.message.showPageSuccess("Page " + p.page + " of " + p.total + " processed");
+                });
+            
+              const zipName = base + "_images.zip";
+              const z = await apex.server.process("BUILD_ZIP", { x01: pdfId, x02: zipName });
+              if (!z.success) throw new Error(z.message);
+            
+              apex.message.clearErrors();
+              return { zip_id: z.zip_id, pages: z.pages, zip_name: zipName };
+            }
+            // Converts one PDF to txt, docx or doc, saves it in PDF_OUTPUTS and downloads it.
+            // Returns { name, pages, output_id }
+            async function convertPdfToDocument(pdfId, format) {
+              format = String(format || "docx").toLowerCase().replace(/^\./, "");
+              if (["txt", "docx", "doc"].indexOf(format) < 0) throw new Error("Unsupported format: " + format);
+              if (!pdfId || isNaN(Number(pdfId))) throw new Error("Invalid PDF id");
+            
+              const pdf = await apex.server.process("GET_PDF", { x01: pdfId });
+              if (!pdf.success) throw new Error(pdf.message);
+              const base = String(pdf.filename).replace(/\.pdf$/i, "");
+            
+              const res = await PDF2ZIP.convertDocument(pdf.data, { format: format, baseName: base });
+            
+              const b64 = await PDF2ZIP.blobToBase64(res.blob);
+              const s = await apex.server.process("SAVE_OUTPUT", {
+                x01: pdfId, x02: res.name, x03: format, p_clob_01: b64
+              });
+              if (!s.success) throw new Error(s.message);
+            
+              PDF2ZIP.download(res.blob, res.name);
+              return { name: res.name, pages: res.pages, output_id: s.output_id };
+            }
+            
+            // Uploads a File object (from a file picker) into PDF_FILES. Returns { pdf_id, filename }
+            async function uploadPdfFile(file) {
+              if (!file) throw new Error("No file was chosen.");
+              if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf")
+                throw new Error("Please choose a PDF file.");
+              if (file.size > 15 * 1024 * 1024) throw new Error("The file is larger than 15 MB.");
+            
+              const b64 = await PDF2ZIP.blobToBase64(file);          // File is a Blob
+              const r = await apex.server.process("UPLOAD_PDF", { x01: file.name, p_clob_01: b64 });
+              if (!r.success) throw new Error(r.message);
+              return r;
+            }
+            ```
+        executeWhenPageLoads:
+            ```javascript-browser
+            /* ------------------------------------------------------------------
+               Adds three small icon buttons INSIDE the chat box of the Show AI Assistant
+               window, on its left edge:
+                 1. Paperclip  - upload a PDF into PDF_FILES
+                 2. Microphone - speech to text into the chat box
+                 3. Camera     - scan pages with the camera (back camera on phones),
+                                 build a PDF, upload it to PDF_FILES, and optionally
+                                 download a Word (.docx) copy with the page images.
+               The buttons float over the chat box, so the assistant's own layout is not changed.
+            
+               Needs on the same page:
+                 - uploadPdfFile(file)   -> returns { pdf_id, filename }
+                 - the UPLOAD_PDF application process
+                 - pdf2zip_bundle.js     (only used for the Word option: PDF2ZIP.makeZip / PDF2ZIP.download)
+               Put this in: Page > JavaScript > Execute when Page Loads.
+               Camera and microphone need HTTPS (or localhost) and the user's permission.
+               ------------------------------------------------------------------ */
+            (function () {
+              if (window.__pdfUploadBarInstalled) return;
+              window.__pdfUploadBarInstalled = true;
+            
+              // ---------- settings ----------
+              // The chat box is found by its placeholder text. If you change the language or
+              // the wording of the assistant, change this text to match.
+              var PLACEHOLDER = "Type your message here";
+              var SELECTOR = 'textarea[placeholder="' + PLACEHOLDER + '"], input[placeholder="' + PLACEHOLDER + '"]';
+            
+              var ICON_IDLE = "fa fa-paperclip";
+              var ICON_BUSY = "fa fa-spinner fa-spin fa-anim-spin";
+              var ICON_DONE = "fa fa-check";
+              var ICON_MIC  = "fa fa-microphone";
+              var ICON_SCAN = "fa fa-camera";
+            
+              var MIC_LANG = "en-US";   // speech language, e.g. "ta-IN" for Tamil, "hi-IN" for Hindi
+              var MAX_SIDE = 1600;      // max pixel size (longest side) of each scanned page
+            
+              var BTN = 32;             // button size in px
+              var GAP = 6;              // space between the left edge of the chat box and the first button
+              var TEXT_INDENT = (BTN * 3) + GAP + 6;   // how far the typed text / placeholder moves right (3 buttons)
+            
+              // ---------- styles ----------
+              function ensureStyle() {
+                if (document.getElementById("pdf-upload-style")) return;
+                var s = document.createElement("style");
+                s.id = "pdf-upload-style";
+                s.textContent =
+                  ".pdf-upload-wrap{position:absolute;z-index:2;display:inline-flex;align-items:center;margin:0;padding:0}" +
+                  ".pdf-upload-btn{width:" + BTN + "px;height:" + BTN + "px;padding:0;border:0;border-radius:50%;" +
+                  "background:transparent;color:inherit;cursor:pointer;display:inline-flex;align-items:center;" +
+                  "justify-content:center;opacity:.7}" +
+                  ".pdf-upload-btn:hover,.pdf-upload-btn:focus-visible{opacity:1;background:rgba(0,0,0,.08)}" +
+                  ".pdf-upload-btn:disabled{cursor:default;opacity:.5}" +
+                  ".pdf-upload-btn .fa{font-size:16px}" +
+                  ".pdf-mic-btn.listening{color:#e53935;opacity:1}" +
+                  /* scanner overlay */
+                  ".scan-overlay{position:absolute;inset:0;z-index:50;background:#000;display:flex;flex-direction:column;color:#fff;font-size:14px}" +
+                  ".scan-overlay.scan-fixed{position:fixed;z-index:10000}" +
+                  ".scan-overlay video{flex:1;min-height:0;width:100%;object-fit:contain;background:#000}" +
+                  ".scan-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;background:rgba(0,0,0,.8)}" +
+                  ".scan-thumbs{display:flex;gap:8px;overflow-x:auto;padding:8px 12px;background:rgba(0,0,0,.8);min-height:62px;align-items:center}" +
+                  ".scan-thumbs .scan-th{position:relative;flex:0 0 auto}" +
+                  ".scan-thumbs img{height:48px;border-radius:4px;border:1px solid #fff;display:block}" +
+                  ".scan-thumbs .scan-del{position:absolute;top:-7px;right:-7px;width:18px;height:18px;border-radius:50%;border:0;background:#e53935;color:#fff;font-size:12px;line-height:18px;padding:0;cursor:pointer}" +
+                  ".scan-ctl{background:rgba(255,255,255,.15);color:#fff;border:0;border-radius:18px;padding:8px 14px;cursor:pointer;font-size:14px}" +
+                  ".scan-ctl:disabled{opacity:.5;cursor:default}" +
+                  ".scan-ctl.primary{background:#0b5cab}" +
+                  ".scan-shutter{width:64px;height:64px;border-radius:50%;border:4px solid #fff;background:#fff;box-shadow:inset 0 0 0 4px #000;cursor:pointer;padding:0}" +
+                  ".scan-bar select{background:#222;color:#fff;border:1px solid #555;border-radius:6px;padding:6px}" +
+                  ".scan-bar label{display:flex;align-items:center;gap:4px}";
+                document.head.appendChild(s);
+              }
+            
+              // ---------- helpers ----------
+              // Sets the chat box text in a way the assistant's own code notices
+              function setNativeValue(el, value) {
+                var proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+                Object.getOwnPropertyDescriptor(proto, "value").set.call(el, value);
+                el.dispatchEvent(new Event("input", { bubbles: true }));
+                el.dispatchEvent(new Event("change", { bubbles: true }));
+              }
+            
+              function showError(msg) {
+                if (window.apex && apex.message && apex.message.alert) apex.message.alert(msg);
+                else window.alert(msg);
+              }
+            
+              function dataUrlToBytes(u) {
+                var b = atob(u.split(",")[1]), a = new Uint8Array(b.length);
+                for (var i = 0; i < b.length; i++) a[i] = b.charCodeAt(i);
+                return a;
+              }
+            
+              // ---------- PDF builder (no library): one JPEG per A4 page ----------
+              function buildPdfFromJpegs(pages) {
+                var enc = new TextEncoder(), chunks = [], offsets = [], len = 0;
+                function push(x) { var u = typeof x === "string" ? enc.encode(x) : x; chunks.push(u); len += u.length; }
+                function obj(n, dict, stream) {
+                  offsets[n] = len;
+                  push(n + " 0 obj\n" + dict);
+                  if (stream) { push("\nstream\n"); push(stream); push("\nendstream"); }
+                  push("\nendobj\n");
+                }
+                var N = pages.length, kids = [], PW = 595.28, PH = 841.89;
+                push("%PDF-1.4\n");
+                obj(1, "<< /Type /Catalog /Pages 2 0 R >>");
+                for (var i = 0; i < N; i++) kids.push((3 + i * 3) + " 0 R");
+                obj(2, "<< /Type /Pages /Kids [" + kids.join(" ") + "] /Count " + N + " >>");
+                pages.forEach(function (p, i) {
+                  var pg = 3 + i * 3, ct = pg + 1, im = pg + 2;
+                  var land = p.w > p.h, W = land ? PH : PW, H = land ? PW : PH;
+                  var r = Math.min(W / p.w, H / p.h), dw = p.w * r, dh = p.h * r;
+                  var px = (W - dw) / 2, py = (H - dh) / 2;
+                  obj(pg, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 " + W.toFixed(2) + " " + H.toFixed(2) +
+                    "] /Resources << /XObject << /Im0 " + im + " 0 R >> >> /Contents " + ct + " 0 R >>");
+                  var content = enc.encode("q " + dw.toFixed(2) + " 0 0 " + dh.toFixed(2) + " " +
+                    px.toFixed(2) + " " + py.toFixed(2) + " cm /Im0 Do Q");
+                  obj(ct, "<< /Length " + content.length + " >>", content);
+                  var jpg = dataUrlToBytes(p.url);
+                  obj(im, "<< /Type /XObject /Subtype /Image /Width " + p.w + " /Height " + p.h +
+                    " /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length " + jpg.length + " >>", jpg);
+                });
+                var xrefPos = len, total = 3 + N * 3;
+                var tbl = "xref\n0 " + total + "\n0000000000 65535 f \n";
+                for (var n = 1; n < total; n++) tbl += ("0000000000" + offsets[n]).slice(-10) + " 00000 n \n";
+                push(tbl + "trailer\n<< /Size " + total + " /Root 1 0 R >>\nstartxref\n" + xrefPos + "\n%%EOF");
+                return new Blob(chunks, { type: "application/pdf" });
+              }
+            
+              // ---------- Word builder: one page image per page (uses PDF2ZIP.makeZip) ----------
+              function buildDocxFromImages(pages) {
+                if (!window.PDF2ZIP || !PDF2ZIP.makeZip) throw new Error("pdf2zip_bundle.js is not loaded on this page.");
+                var enc = new TextEncoder();
+                var head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+                var maxW = 6120000, maxH = 9200000, body = [], rels = [], files = [];
+                pages.forEach(function (p, i) {
+                  var n = i + 1, r = Math.min(maxW / p.w, maxH / p.h);
+                  var cx = Math.round(p.w * r), cy = Math.round(p.h * r);
+                  if (i > 0) body.push('<w:p><w:r><w:br w:type="page"/></w:r></w:p>');
+                  body.push('<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">' +
+                    '<wp:extent cx="' + cx + '" cy="' + cy + '"/><wp:docPr id="' + n + '" name="Page ' + n + '"/>' +
+                    '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">' +
+                    '<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
+                    '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
+                    '<pic:nvPicPr><pic:cNvPr id="' + n + '" name="page' + n + '.jpg"/><pic:cNvPicPr/></pic:nvPicPr>' +
+                    '<pic:blipFill><a:blip r:embed="rId' + n + '"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>' +
+                    '<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' + cx + '" cy="' + cy + '"/></a:xfrm>' +
+                    '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>' +
+                    '</wp:inline></w:drawing></w:r></w:p>');
+                  rels.push('<Relationship Id="rId' + n + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/page' + n + '.jpg"/>');
+                  files.push({ name: "word/media/page" + n + ".jpg", data: dataUrlToBytes(p.url) });
+                });
+                var doc = head + '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" ' +
+                  'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ' +
+                  'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><w:body>' + body.join("") +
+                  '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>';
+                var ct = head + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+                  '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+                  '<Default Extension="xml" ContentType="application/xml"/><Default Extension="jpg" ContentType="image/jpeg"/>' +
+                  '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>';
+                var rootRels = head + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+                  '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>';
+                var docRels = head + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + rels.join("") + '</Relationships>';
+                var zip = PDF2ZIP.makeZip([
+                  { name: "[Content_Types].xml", data: enc.encode(ct) },
+                  { name: "_rels/.rels", data: enc.encode(rootRels) },
+                  { name: "word/document.xml", data: enc.encode(doc) },
+                  { name: "word/_rels/document.xml.rels", data: enc.encode(docRels) }
+                ].concat(files));
+                return new Blob([zip], { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
+              }
+            
+              // ---------- microphone button ----------
+              function buildMic(chatInput) {
+                var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+            
+                var mic = document.createElement("button");
+                mic.type = "button";
+                mic.className = "pdf-upload-btn pdf-mic-btn";
+                mic.title = "Speak";
+                mic.setAttribute("aria-label", "Speak");
+                var icon = document.createElement("span");
+                icon.className = ICON_MIC;
+                icon.setAttribute("aria-hidden", "true");
+                mic.appendChild(icon);
+            
+                if (!SR) {
+                  mic.disabled = true;
+                  mic.title = "Voice input is not supported in this browser";
+                  return mic;
+                }
+            
+                var rec = new SR();
+                rec.lang = MIC_LANG;
+                rec.interimResults = true;
+                rec.continuous = false;
+            
+                var listening = false;
+                var base = "";
+            
+                mic.addEventListener("click", function () {
+                  if (listening) { rec.stop(); return; }
+                  // keep whatever is already typed and append the spoken text to it
+                  base = chatInput.value ? chatInput.value.replace(/\s+$/, "") + " " : "";
+                  try { rec.start(); } catch (e) { /* already started */ }
+                });
+            
+                rec.onstart = function () {
+                  listening = true;
+                  mic.classList.add("listening");
+                  mic.title = "Listening... click to stop";
+                };
+                rec.onresult = function (e) {
+                  var text = "";
+                  for (var i = 0; i < e.results.length; i++) text += e.results[i][0].transcript;
+                  setNativeValue(chatInput, base + text);
+                };
+                rec.onerror = function (e) {
+                  if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+                    showError("Microphone access is blocked. Allow it in the browser's site settings.");
+                  }
+                };
+                rec.onend = function () {
+                  listening = false;
+                  mic.classList.remove("listening");
+                  mic.title = "Speak";
+                  chatInput.focus();
+                };
+            
+                return mic;
+              }
+            
+              // ---------- scan button + scanner overlay ----------
+              function buildScan(chatInput) {
+                var btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "pdf-upload-btn pdf-scan-btn";
+                btn.title = "Scan a document";
+                btn.setAttribute("aria-label", "Scan a document");
+                var icon = document.createElement("span");
+                icon.className = ICON_SCAN;
+                icon.setAttribute("aria-hidden", "true");
+                btn.appendChild(icon);
+                btn.addEventListener("click", function () { openScanner(chatInput, btn, icon); });
+                return btn;
+              }
+            
+              function openScanner(chatInput, btn, icon) {
+                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                  showError("Camera access needs HTTPS and a supported browser.");
+                  return;
+                }
+            
+                // cover the assistant window itself (works even if the dialog blocks outside clicks)
+                var host = chatInput.closest("dialog, [role='dialog']") || document.body;
+                if (host !== document.body && window.getComputedStyle(host).position === "static") {
+                  host.style.position = "relative";
+                }
+            
+                var pages = [];
+                var stream = null;
+                var facing = "environment";            // back camera on phones
+            
+                var ov = document.createElement("div");
+                ov.className = "scan-overlay" + (host === document.body ? " scan-fixed" : "");
+                ov.innerHTML =
+                  '<div class="scan-bar">' +
+                    '<button type="button" class="scan-ctl" data-a="close">Cancel</button>' +
+                    '<label><input type="checkbox" class="scan-enh" checked> Clean scan</label>' +
+                    '<button type="button" class="scan-ctl" data-a="flip">Flip camera</button>' +
+                  '</div>' +
+                  '<video playsinline muted autoplay></video>' +
+                  '<div class="scan-thumbs"><span>Point at the document and tap the shutter</span></div>' +
+                  '<div class="scan-bar">' +
+                    '<select class="scan-fmt" aria-label="Output format">' +
+                      '<option value="pdf">PDF</option><option value="word">PDF + Word (.docx)</option>' +
+                    '</select>' +
+                    '<button type="button" class="scan-shutter" data-a="shot" aria-label="Capture page"></button>' +
+                    '<button type="button" class="scan-ctl primary" data-a="done" disabled>Done</button>' +
+                  '</div>' +
+                  '<canvas style="display:none"></canvas>';
+                host.appendChild(ov);
+            
+                var video  = ov.querySelector("video");
+                var canvas = ov.querySelector("canvas");
+                var thumbs = ov.querySelector(".scan-thumbs");
+                var doneB  = ov.querySelector('[data-a="done"]');
+            
+                function stopCamera() {
+                  if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; }
+                }
+                function close() { stopCamera(); if (ov.parentNode) ov.parentNode.removeChild(ov); }
+            
+                function startCamera() {
+                  stopCamera();
+                  navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: { ideal: facing }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+                    audio: false
+                  }).then(function (s) {
+                    stream = s;
+                    video.srcObject = s;
+                    video.play();
+                  }).catch(function (e) {
+                    close();
+                    showError("Camera unavailable: " + e.message + ". Allow camera access in the browser's site settings.");
+                  });
+                }
+            
+                function renderThumbs() {
+                  thumbs.innerHTML = "";
+                  if (!pages.length) thumbs.innerHTML = "<span>Point at the document and tap the shutter</span>";
+                  pages.forEach(function (p, i) {
+                    var d = document.createElement("div");
+                    d.className = "scan-th";
+                    var im = document.createElement("img");
+                    im.src = p.url;
+                    im.alt = "Page " + (i + 1);
+                    var x = document.createElement("button");
+                    x.type = "button";
+                    x.className = "scan-del";
+                    x.dataset.i = i;
+                    x.textContent = "\u00d7";
+                    x.title = "Remove page " + (i + 1);
+                    d.appendChild(im);
+                    d.appendChild(x);
+                    thumbs.appendChild(d);
+                  });
+                  doneB.disabled = !pages.length;
+                  doneB.textContent = pages.length ? "Done (" + pages.length + ")" : "Done";
+                }
+            
+                function capture() {
+                  var w = video.videoWidth, h = video.videoHeight;
+                  if (!w || !h) return;
+                  var k = Math.min(1, MAX_SIDE / Math.max(w, h));
+                  canvas.width = Math.round(w * k);
+                  canvas.height = Math.round(h * k);
+                  var ctx = canvas.getContext("2d");
+                  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+            
+                  if (ov.querySelector(".scan-enh").checked) {      // grayscale + more contrast
+                    var img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+                    var d = img.data;
+                    for (var i = 0; i < d.length; i += 4) {
+                      var g = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+                      g = (g - 128) * 1.5 + 138;
+                      g = g < 0 ? 0 : (g > 255 ? 255 : g);
+                      d[i] = d[i + 1] = d[i + 2] = g;
+                    }
+                    ctx.putImageData(img, 0, 0);
+                  }
+                  pages.push({ url: canvas.toDataURL("image/jpeg", 0.85), w: canvas.width, h: canvas.height });
+                  renderThumbs();
+                }
+            
+                async function finish() {
+                  if (!pages.length) return;
+                  var fmt = ov.querySelector(".scan-fmt").value;
+                  var list = pages.slice();
+                  close();
+            
+                  btn.disabled = true;
+                  icon.className = ICON_BUSY;
+                  btn.title = "Creating PDF...";
+                  try {
+                    var stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
+                    var base = "scan_" + stamp;
+                    var file = new File([buildPdfFromJpegs(list)], base + ".pdf", { type: "application/pdf" });
+            
+                    btn.title = "Uploading " + file.name + "...";
+                    var res = await uploadPdfFile(file);            // lands in PDF_FILES like the paperclip
+            
+                    var msg = "I scanned a document and uploaded it as a PDF. Its id is " + res.pdf_id + ".";
+                    if (fmt === "word") {
+                      PDF2ZIP.download(buildDocxFromImages(list), base + ".docx");
+                      msg += " A Word copy of the scan was downloaded to my device.";
+                    }
+                    icon.className = ICON_DONE;
+                    setNativeValue(chatInput, msg);
+                    chatInput.focus();
+                    setTimeout(function () { icon.className = ICON_SCAN; btn.title = "Scan a document"; }, 3000);
+                  } catch (e) {
+                    icon.className = ICON_SCAN;
+                    btn.title = "Scan a document";
+                    showError(e.message);
+                  } finally {
+                    btn.disabled = false;
+                  }
+                }
+            
+                ov.addEventListener("click", function (e) {
+                  var t = e.target.closest("button");
+                  if (!t) return;
+                  if (t.classList.contains("scan-del")) { pages.splice(+t.dataset.i, 1); renderThumbs(); return; }
+                  var a = t.getAttribute("data-a");
+                  if (a === "close") close();
+                  else if (a === "shot") capture();
+                  else if (a === "flip") { facing = facing === "environment" ? "user" : "environment"; startCamera(); }
+                  else if (a === "done") finish();
+                });
+            
+                startCamera();
+              }
+            
+              // ---------- paperclip (upload) + toolbar ----------
+              function buildButton(chatInput) {
+                var wrap = document.createElement("span");
+                wrap.className = "pdf-upload-wrap";
+            
+                var btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "pdf-upload-btn";
+                btn.title = "Upload a PDF";
+                btn.setAttribute("aria-label", "Upload a PDF");
+                var icon = document.createElement("span");
+                icon.className = ICON_IDLE;
+                icon.setAttribute("aria-hidden", "true");
+                btn.appendChild(icon);
+            
+                var picker = document.createElement("input");
+                picker.type = "file";
+                picker.accept = "application/pdf,.pdf";
+                picker.style.display = "none";
+            
+                btn.addEventListener("click", function () {
+                  picker.value = "";
+                  picker.click();                      // direct user click, so the browser allows it
+                });
+            
+                picker.addEventListener("change", async function () {
+                  if (!picker.files || !picker.files.length) return;
+                  var file = picker.files[0];
+                  btn.disabled = true;
+                  icon.className = ICON_BUSY;
+                  btn.title = "Uploading " + file.name + "...";
+                  try {
+                    var r = await uploadPdfFile(file);
+                    btn.title = "Uploaded " + r.filename + " (id " + r.pdf_id + ")";
+                    icon.className = ICON_DONE;
+                    setNativeValue(chatInput, "I uploaded a PDF. Its id is " + r.pdf_id + ". Please convert it.");
+                    chatInput.focus();
+                    setTimeout(function () { icon.className = ICON_IDLE; btn.title = "Upload a PDF"; }, 3000);
+                  } catch (e) {
+                    icon.className = ICON_IDLE;
+                    btn.title = "Upload a PDF";
+                    showError(e.message);
+                  } finally {
+                    btn.disabled = false;
+                  }
+                });
+            
+                wrap.appendChild(btn);                    // paperclip
+                wrap.appendChild(buildMic(chatInput));    // microphone
+                wrap.appendChild(buildScan(chatInput));   // camera / scan
+                wrap.appendChild(picker);
+                return wrap;
+              }
+            
+              // Keeps the buttons centred on the left edge of the chat box
+              function place(wrap, inp, container) {
+                var c = inp.getBoundingClientRect();
+                var p = container.getBoundingClientRect();
+                var left = c.left - p.left - (container.clientLeft || 0) + GAP;
+                var top  = c.top  - p.top  - (container.clientTop  || 0) + Math.max(0, (c.height - BTN) / 2);
+                wrap.style.left = Math.round(left) + "px";
+                wrap.style.top  = Math.round(top) + "px";
+              }
+            
+              function inject() {
+                var inputs = document.querySelectorAll(SELECTOR);
+                for (var i = 0; i < inputs.length; i++) {
+                  (function (inp) {
+                    if (inp.getAttribute("data-pdf-upload")) return;     // already done for this chat box
+                    inp.setAttribute("data-pdf-upload", "1");
+                    ensureStyle();
+            
+                    var container = inp.parentElement;
+                    if (window.getComputedStyle(container).position === "static") {
+                      container.style.position = "relative";             // so the buttons can float inside it
+                    }
+            
+                    // make room for the buttons inside the chat box (text starts to their right)
+                    inp.style.setProperty("padding-left", TEXT_INDENT + "px", "important");
+            
+                    var wrap = buildButton(inp);
+                    container.appendChild(wrap);                         // absolutely positioned: takes no grid/flex space
+                    place(wrap, inp, container);
+                    window.requestAnimationFrame(function () { place(wrap, inp, container); });
+            
+                    var again = function () { place(wrap, inp, container); };
+                    window.addEventListener("resize", again);
+                    if (typeof ResizeObserver !== "undefined") {
+                      var ro = new ResizeObserver(again);
+                      ro.observe(inp);
+                      ro.observe(container);
+                    }
+                  })(inputs[i]);
+                }
+              }
+            
+              // The assistant window is created each time it opens, so watch for it
+              new MutationObserver(inject).observe(document.body, { childList: true, subtree: true });
+              inject();
+            })();
+            ```
+    }
+    css {
+        inline:
+            ```css
+            
+            /* =========================================
+               CHAT DIALOG - WIDTH AND HEIGHT
+               ========================================= */
+            
+            .ui-dialog.ui-dialog--chat-client {
+                width: 900px !important;
+                height: 700px !important;
+            
+                max-width: 95vw !important;
+                max-height: 90vh !important;
+            
+                left: 50% !important;
+                top: 50% !important;
+                transform: translate(-50%, -50%);
+            
+                box-sizing: border-box !important;
+            }
+            
+            /* Dialog content area */
+            .ui-dialog.ui-dialog--chat-client > .ui-dialog-content {
+                height: calc(700px - 45px) !important;
+                max-height: calc(90vh - 45px) !important;
+            
+                box-sizing: border-box !important;
+                overflow: hidden !important;
+                padding: 0 !important;
+            }
+            
+            /* Chat client fills the dialog content */
+            .ui-dialog--chat-client .a-ChatClient {
+                height: 100%;
+                min-height: 0;
+                display: flex;
+                flex-direction: column;
+            }
+            
+            /* Conversation history uses available space */
+            .ui-dialog--chat-client .a-ChatTranscript {
+                flex: 1 1 auto;
+                min-height: 0;
+                overflow-y: auto;
+            }
+            
+            /* Keep message input at the bottom */
+            .ui-dialog--chat-client .a-ChatInputContainer {
+                flex: 0 0 auto;
+            }
+            
+            /* Responsive sizing for smaller screens */
+            @media screen and (max-width: 768px) {
+                .ui-dialog.ui-dialog--chat-client {
+                    width: 95vw !important;
+                    height: 85vh !important;
+                    max-width: 95vw !important;
+                    max-height: 85vh !important;
+                }
+            
+                .ui-dialog.ui-dialog--chat-client > .ui-dialog-content {
+                    height: calc(85vh - 45px) !important;
+                    max-height: calc(85vh - 45px) !important;
+                }
+            }
+            
+            ```
+    }
+
+    region ai-application (
+        name: PDF Genie
+        type: staticContent
+        layout {
+            sequence: 10
+            slot: breadcrumbBar
+        }
+        appearance {
+            template: @hero
+            templateOptions: #DEFAULT#
+        }
+        image {
+            fileUrl: #APP_FILES#icons/app-icon-512.png
+        }
+        serverSideCondition {
+            type: never
+        }
+    )
+
+    region new (
+        name: New
+        type: staticContent
+        layout {
+            sequence: 10
+            slot: body
+        }
+        appearance {
+            template: @blank-with-attributes
+            templateOptions: #DEFAULT#
+        }
+    )
+
+    pageItem P1_WELCOME_MESSAGE (
+        type: hidden
+        settings {
+            valueProtected: false
+        }
+        layout {
+            sequence: 20
+            region: @new
+            slot: regionBody
+        }
+        source {
+            used: always
+        }
+        default {
+            type: static
+            staticValue:
+                ```
+                Welcome,
+                I will help you to convert any of your PDF's into ZIP file for download!!!
+                ```
+        }
+    )
+
+    pageItem P1_ZIP_ID (
+        type: hidden
+        settings {
+            valueProtected: false
+        }
+        layout {
+            sequence: 10
+            region: @new
+            slot: regionBody
+        }
+        source {
+            used: always
+        }
+    )
+
+    dynamicAction open-chatbot (
+        name: open_chatbot
+        execution {
+            sequence: 20
+        }
+        when {
+            event: ready
+        }
+
+        action native-open-ai-assistant (
+            action: showAiAssistant
+            genAI {
+                agent: @pdf-converter-agent
+                itemsToSubmit: P1_WELCOME_MESSAGE
+            }
+            appearance {
+                title: File Conversion Bot
+            }
+            execution {
+                sequence: 10
+            }
+        )
+
+    )
+
+    process build-zip (
+        name: BUILD_ZIP
+        type: executeCode
+        source {
+            plsqlCode:
+                ```plsql
+                declare
+                  l_zip    blob;
+                  l_pages  pls_integer := 0;
+                  l_zip_id number;
+                  l_name   varchar2(255) := apex_application.g_x02;     -- zip file name
+                begin
+                  for r in (select c001 as file_name, blob001 as png
+                              from apex_collections
+                             where collection_name = 'PDF_PAGES'
+                             order by n001)
+                  loop
+                    apex_zip.add_file(
+                      p_zipped_blob => l_zip,
+                      p_file_name   => r.file_name,
+                      p_content     => r.png);
+                    l_pages := l_pages + 1;
+                  end loop;
+                
+                  if l_pages = 0 then
+                    raise_application_error(-20010, 'No page images found. Run the conversion first.');
+                  end if;
+                
+                  apex_zip.finish(p_zipped_blob => l_zip);
+                
+                  insert into pdf_zips (pdf_id, zip_name, page_count, zip_size, zip_blob)
+                  values (to_number(apex_application.g_x01), l_name, l_pages,
+                          dbms_lob.getlength(l_zip), l_zip)
+                  returning id into l_zip_id;
+                
+                  apex_collection.delete_collection('PDF_PAGES');
+                  commit;
+                
+                  apex_json.open_object;
+                  apex_json.write('success', true);
+                  apex_json.write('zip_id',  l_zip_id);
+                  apex_json.write('pages',   l_pages);
+                  apex_json.close_object;
+                exception
+                  when others then
+                    rollback;
+                    apex_json.open_object;
+                    apex_json.write('success', false);
+                    apex_json.write('message', sqlerrm);
+                    apex_json.close_object;
+                end;
+                
+                ```
+        }
+        execution {
+            sequence: 30
+            point: ajaxCallback
+        }
+        advanced {
+            executionMappingIdentifier: 6567710209856357904
+        }
+    )
+
+    process get-pdf (
+        name: GET_PDF
+        type: executeCode
+        source {
+            plsqlCode:
+                ```plsql
+                declare
+                  l_blob  blob;
+                  l_name  pdf_files.filename%type;
+                  l_b64   clob;
+                begin
+                  select file_blob, filename
+                    into l_blob, l_name
+                    from pdf_files
+                   where id = to_number(apex_application.g_x01);
+                
+                  l_b64 := apex_web_service.blob2clobbase64(l_blob);
+                  l_b64 := replace(replace(l_b64, chr(10)), chr(13));
+                
+                  apex_json.open_object;
+                  apex_json.write('success',  true);
+                  apex_json.write('filename', l_name);
+                  apex_json.write('data',     l_b64);
+                  apex_json.close_object;
+                exception
+                  when no_data_found then
+                    apex_json.open_object;
+                    apex_json.write('success', false);
+                    apex_json.write('message', 'PDF not found');
+                    apex_json.close_object;
+                end;
+                ```
+        }
+        execution {
+            sequence: 10
+            point: ajaxCallback
+        }
+        advanced {
+            executionMappingIdentifier: 6567710019866357902
+        }
+    )
+
+    process get-zip (
+        name: GET_ZIP
+        type: executeCode
+        source {
+            plsqlCode:
+                ```plsql
+                declare
+                  l_zip  blob;
+                  l_name pdf_zips.zip_name%type;
+                  l_b64  clob;
+                begin
+                  select zip_blob, zip_name
+                    into l_zip, l_name
+                    from pdf_zips
+                   where id = to_number(apex_application.g_x01);
+                     --and created_by = coalesce(sys_context('APEX$SESSION','APP_USER'), user);
+                
+                  l_b64 := apex_web_service.blob2clobbase64(l_zip);
+                  l_b64 := replace(replace(l_b64, chr(10)), chr(13));
+                
+                  apex_json.open_object;
+                  apex_json.write('success',  true);
+                  apex_json.write('filename', l_name);
+                  apex_json.write('data',     l_b64);
+                  apex_json.close_object;
+                exception
+                  when no_data_found then
+                    apex_json.open_object;
+                    apex_json.write('success', false);
+                    apex_json.write('message', 'ZIP not found');
+                    apex_json.close_object;
+                end;
+                ```
+        }
+        execution {
+            sequence: 40
+            point: ajaxCallback
+        }
+        advanced {
+            executionMappingIdentifier: 6567710351432357905
+        }
+    )
+
+    process save-output (
+        name: SAVE_OUTPUT
+        type: executeCode
+        source {
+            plsqlCode:
+                ```plsql
+                declare
+                  l_fmt    varchar2(10) := lower(apex_application.g_x03);
+                  l_blob   blob;
+                  l_id     number;
+                begin
+                  if l_fmt not in ('txt', 'docx', 'doc') then
+                    raise_application_error(-20030, 'Unsupported format: ' || l_fmt);
+                  end if;
+                
+                  l_blob := apex_web_service.clobbase642blob(apex_application.g_clob_01);
+                
+                  insert into pdf_outputs (pdf_id, output_name, output_format, mime_type, output_size, output_blob)
+                  values (to_number(apex_application.g_x01),
+                          apex_application.g_x02,
+                          l_fmt,
+                          case l_fmt
+                            when 'txt'  then 'text/plain'
+                            when 'docx' then 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+                            else             'application/msword'
+                          end,
+                          dbms_lob.getlength(l_blob),
+                          l_blob)
+                  returning id into l_id;
+                
+                  commit;
+                
+                  apex_json.open_object;
+                  apex_json.write('success',   true);
+                  apex_json.write('output_id', l_id);
+                  apex_json.close_object;
+                exception
+                  when others then
+                    rollback;
+                    apex_json.open_object;
+                    apex_json.write('success', false);
+                    apex_json.write('message', sqlerrm);
+                    apex_json.close_object;
+                end;
+                ```
+        }
+        execution {
+            sequence: 50
+            point: ajaxCallback
+        }
+        advanced {
+            executionMappingIdentifier: 6567710495786357906
+        }
+    )
+
+    process save-page (
+        name: SAVE_PAGE
+        type: executeCode
+        source {
+            plsqlCode:
+                ```plsql
+                declare
+                  l_b64 clob := apex_application.g_clob_01;
+                begin
+                  -- page 1 starts a fresh run for this session
+                  if apex_application.g_x01 = '1' then
+                    apex_collection.create_or_truncate_collection('PDF_PAGES');
+                  end if;
+                
+                  apex_collection.add_member(
+                    p_collection_name => 'PDF_PAGES',
+                    p_c001            => apex_application.g_x02,                    -- image file name
+                    p_n001            => to_number(apex_application.g_x01),         -- page number
+                    p_blob001         => apex_web_service.clobbase642blob(l_b64));
+                
+                  apex_json.open_object;
+                  apex_json.write('success', true);
+                  apex_json.close_object;
+                exception
+                  when others then
+                    apex_json.open_object;
+                    apex_json.write('success', false);
+                    apex_json.write('message', sqlerrm);
+                    apex_json.close_object;
+                end;
+                ```
+        }
+        execution {
+            sequence: 20
+            point: ajaxCallback
+        }
+        advanced {
+            executionMappingIdentifier: 6567710107121357903
+        }
+    )
+
+    process upload-pdf (
+        name: UPLOAD_PDF
+        type: executeCode
+        source {
+            plsqlCode:
+                ```plsql
+                declare
+                  l_blob  blob;
+                  l_id    number;
+                  l_name  varchar2(255) := substr(apex_application.g_x01, 1, 255);
+                begin
+                  l_blob := apex_web_service.clobbase642blob(apex_application.g_clob_01);
+                
+                  if l_blob is null or dbms_lob.getlength(l_blob) = 0 then
+                    raise_application_error(-20040, 'The file is empty.');
+                  end if;
+                  if dbms_lob.getlength(l_blob) > 15 * 1024 * 1024 then
+                    raise_application_error(-20041, 'The file is larger than 15 MB.');
+                  end if;
+                  -- every real PDF starts with the bytes %PDF
+                  if utl_raw.cast_to_varchar2(dbms_lob.substr(l_blob, 4, 1)) <> '%PDF' then
+                    raise_application_error(-20042, 'This is not a PDF file.');
+                  end if;
+                
+                  insert into pdf_files (filename, file_blob)
+                  values (l_name, l_blob)
+                  returning id into l_id;
+                  commit;
+                
+                  apex_json.open_object;
+                  apex_json.write('success',  true);
+                  apex_json.write('pdf_id',   l_id);
+                  apex_json.write('filename', l_name);
+                  apex_json.close_object;
+                exception
+                  when others then
+                    rollback;
+                    apex_json.open_object;
+                    apex_json.write('success', false);
+                    apex_json.write('message', sqlerrm);
+                    apex_json.close_object;
+                end;
+                ```
+        }
+        execution {
+            sequence: 60
+            point: ajaxCallback
+        }
+        advanced {
+            executionMappingIdentifier: 6567710528838357907
+        }
+    )
+
+)
+

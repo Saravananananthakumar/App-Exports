@@ -1,0 +1,227 @@
+aiAgent pdf-converter-agent (
+    name: PDF Converter Agent
+    genAI {
+        service: @CohereGenAIService
+        systemPrompt:
+            ```
+            You help users convert PDF files stored in this application into a ZIP file of page images and download it.
+            
+            Rules:
+            - When the user asks what is available, call list_pdfs and show the result as a table with the columns ID, File name and Size. Always show the ID.
+            - Ask the user which PDF they want, by ID or name. Never guess an id and never invent files.
+            - If several files match a name, ask which ID they mean.
+            - Only call convert_pdf_to_zip when the user has clearly chosen a PDF and asked for the conversion. Use the id from list_pdfs.
+            - The conversion takes several seconds per page. After it succeeds, tell the user the ZIP name, the page count and that the download has started.
+            - If a tool reports an error, say so plainly. Retry at most once.
+            - To show earlier ZIP files, call list_zips. To download one again, call download_zip with its zip id.
+            - Do not discuss anything unrelated to these PDF tasks.
+            - You can also convert a PDF to a text or Word document. Call convert_pdf_to_document with the PDF id and OUTPUT_FORMAT txt, docx or doc.
+            - If the user says "word", use docx. If the user says "text", use txt. If the user wants "doc" specifically, use doc and tell them it is a Word-readable file with a .doc extension.
+            - If the user asks for conversion without naming a format, ask which one: ZIP of images, TXT, DOCX or DOC.
+            - If convert_pdf_to_document reports that no text was found, explain that the PDF is a scan and cannot be converted to text here. Do not retry.
+            - To show earlier text or Word files, call list_documents.
+            ```
+        welcomeMessage:
+            ```html
+            Hi!
+            I can convert PDFs to a ZIP of images, or to TXT, DOCX or DOC
+            ```
+    }
+    advanced {
+        temperature: 0.2
+    }
+
+    tool convert-pdf-to-document (
+        name: convert_pdf_to_document
+        type: executeClientsideCode
+        executionPoint: onDemand
+        description: Converts the PDF with the given id into a text or Word document, saves it, and starts the download in the user's browser. OUTPUT_FORMAT must be txt, docx or doc. Use docx when the user says "Word". Works only for PDFs that contain selectable text, not scanned images. Returns the file name and page count.
+        settings {
+            jsCode:
+                ```javascript-browser
+                const pdfId = this.data.PDF_ID;
+                let format = String(this.data.OUTPUT_FORMAT || "").toLowerCase().trim().replace(/^\./, "");
+                if (format === "word") format = "docx";
+                if (format === "text") format = "txt";
+                
+                return (async () => {
+                  try {
+                    if (["txt", "docx", "doc"].indexOf(format) < 0) {
+                      return "Unsupported format '" + format + "'. Use txt, docx or doc.";
+                    }
+                    const r = await convertPdfToDocument(pdfId, format);
+                    return "Created " + r.name + " (" + r.pages + " page(s)), id " + r.output_id +
+                           ". The download has started.";
+                  } catch (e) {
+                    return "Conversion failed: " + e.message;
+                  }
+                })();
+                ```
+        }
+        userApproval {
+            requiresConfirmation: true
+            message: Convert this PDF?
+            confirmLabel: Approve
+            cancelLabel: Cancel
+        }
+
+        parameter OUTPUT_FORMAT (
+            description: Output format: txt, docx or doc
+        )
+
+        parameter PDF_ID (
+            value {
+                dataType: number
+            }
+        )
+
+    )
+
+    tool convert-pdf-to-zip (
+        name: convert_pdf_to_zip
+        type: executeClientsideCode
+        executionPoint: onDemand
+        description: Converts the PDF with the given id into one PNG per page, zips the images, stores the ZIP in the database and starts the download in the user's browser. Use only after the user has chosen a PDF. Takes a few seconds per page. Returns the ZIP name and page count.
+        settings {
+            jsCode:
+                ```javascript-browser
+                const pdfId = this.data.PDF_ID;
+                
+                return (async () => {
+                  try {
+                        console.log(pdfId);
+                    const r = await runConversion(pdfId, 2);
+                   await downloadZip(r.zip_id);
+                    return "Created " + r.zip_name + " with " + r.pages +
+                           " page image(s), zip id " + r.zip_id + ". The download has started.";
+                  } catch (e) {
+                    return "Conversion failed: " + e.message;
+                  }
+                })();
+                ```
+        }
+        userApproval {
+            requiresConfirmation: true
+            title: Convert this PDF?
+            message: This will create a ZIP of page images and download it.
+        }
+
+        parameter PDF_ID (
+            description: id of the PDF, taken from list_pdfs
+            value {
+                dataType: number
+            }
+        )
+
+    )
+
+    tool download-zip (
+        name: download_zip
+        type: executeClientsideCode
+        executionPoint: onDemand
+        description: Starts the browser download of an existing ZIP, given its zip id from list_zips.
+        settings {
+            jsCode:
+                ```javascript-browser
+                const zipId = this.data.ZIP_ID;
+                return (async () => {
+                  try {
+                    await downloadZip(zipId);
+                    return "Download started for ZIP " + zipId + ".";
+                  } catch (e) {
+                    return "Download failed: " + e.message;
+                  }
+                })();
+                ```
+        }
+
+        parameter ZIP_ID (
+            value {
+                dataType: number
+            }
+            validation {
+                required: false
+            }
+        )
+
+    )
+
+    tool list-documents (
+        name: list_documents
+        type: retrieveData
+        executionPoint: onDemand
+        settings {
+            dataDescription: Lists the text and Word documents this user created from PDFs: id, source PDF id, file name, format, size and date.
+            sqlQuery:
+                ```sql
+                select o.id as output_id,
+                       o.pdf_id,
+                       o.output_name,
+                       o.output_format,
+                       round(o.output_size / 1024, 1) as size_kb,
+                       o.created_on
+                  from pdf_outputs o
+                
+                ```
+        }
+    )
+
+    tool list-pdfs (
+        name: list_pdfs
+        type: retrieveData
+        executionPoint: onDemand
+        description: Lists the PDF files available for conversion. Returns id, file name, size in KB and upload date. Call it when the user asks what PDFs exist or before converting.
+        settings {
+            dataDescription: PDF files the user can convert
+            sqlQuery:
+                ```sql
+                select f.id,
+                       f.filename,
+                       round(dbms_lob.getlength(f.file_blob) / 1024) as size_kb,
+                       f.created_on
+                  from pdf_files f
+                 order by f.created_on desc
+                 fetch first 50 rows only
+                ```
+        }
+        notification {
+            message: Pdf names Fetched from DB table
+            type: info
+        }
+    )
+
+    tool list-zips (
+        name: list_zips
+        type: retrieveData
+        executionPoint: onDemand
+        description: Lists ZIP files this user has already created, newest first, with zip id, source PDF id, ZIP name, page count and size. Optionally filtered by PDF id.
+        settings {
+            sqlQuery:
+                ```sql
+                select z.id as zip_id,
+                       z.pdf_id,
+                       z.zip_name,
+                       z.page_count,
+                       round(z.zip_size / 1024) as size_kb,
+                       z.created_on
+                  from pdf_zips z
+                 where z.created_by = :APP_USER
+                   and (:PDF_ID is null or z.pdf_id = :PDF_ID)
+                 order by z.created_on desc
+                 fetch first 20 rows only
+                ```
+        }
+
+        parameter PDF_ID (
+            value {
+                dataType: number
+            }
+            validation {
+                required: false
+            }
+        )
+
+    )
+
+)
+

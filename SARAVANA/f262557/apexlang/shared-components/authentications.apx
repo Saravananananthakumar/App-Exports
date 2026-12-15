@@ -1,0 +1,10 @@
+authentication open-door (
+    name: Open door
+    type: openDoorCredentials
+)
+
+authentication oracle-apex-accounts (
+    name: Oracle APEX Accounts
+    type: oracleApexAccounts
+)
+
