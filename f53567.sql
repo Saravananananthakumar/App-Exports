@@ -106,7 +106,7 @@ wwv_imp_workspace.create_flow(
 ,p_substitution_value_01=>'Git Automation'
 ,p_file_prefix=>nvl(wwv_flow_application_install.get_static_app_file_prefix,'')
 ,p_files_version=>2461390072516
-,p_version_scn=>'15871644597448'
+,p_version_scn=>'15871647439564'
 ,p_print_server_type=>'INSTANCE'
 ,p_file_storage=>'DB'
 ,p_is_pwa=>'Y'
@@ -1235,6 +1235,13 @@ wwv_flow_imp_page.create_page_button(
 ,p_button_image_alt=>'New'
 ,p_grid_new_row=>'Y'
 );
+wwv_flow_imp_page.create_page_branch(
+ p_id=>wwv_flow_imp.id(24384870613020496806)
+,p_branch_action=>'f?p=&APP_ID.:1:&SESSION.::&DEBUG.:::&success_msg=#SUCCESS_MSG#'
+,p_branch_point=>'AFTER_PROCESSING'
+,p_branch_type=>'REDIRECT_URL'
+,p_branch_sequence=>10
+);
 wwv_flow_imp_page.create_page_process(
  p_id=>wwv_flow_imp.id(24384870121040496801)
 ,p_process_sequence=>10
@@ -1681,6 +1688,7 @@ wwv_flow_imp_page.create_page_process(
 'END;'))
 ,p_process_clob_language=>'PLSQL'
 ,p_error_display_location=>'INLINE_IN_NOTIFICATION'
+,p_process_when_button_id=>wwv_flow_imp.id(24384870216711496802)
 ,p_internal_uid=>24384870553083496805
 );
 end;

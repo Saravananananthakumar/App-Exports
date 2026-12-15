@@ -52,6 +52,13 @@ wwv_flow_imp_page.create_page_button(
 ,p_button_image_alt=>'New'
 ,p_grid_new_row=>'Y'
 );
+wwv_flow_imp_page.create_page_branch(
+ p_id=>wwv_flow_imp.id(24384870613020496806)
+,p_branch_action=>'f?p=&APP_ID.:1:&SESSION.::&DEBUG.:::&success_msg=#SUCCESS_MSG#'
+,p_branch_point=>'AFTER_PROCESSING'
+,p_branch_type=>'REDIRECT_URL'
+,p_branch_sequence=>10
+);
 wwv_flow_imp_page.create_page_process(
  p_id=>wwv_flow_imp.id(24384870121040496801)
 ,p_process_sequence=>10
@@ -498,6 +505,7 @@ wwv_flow_imp_page.create_page_process(
 'END;'))
 ,p_process_clob_language=>'PLSQL'
 ,p_error_display_location=>'INLINE_IN_NOTIFICATION'
+,p_process_when_button_id=>wwv_flow_imp.id(24384870216711496802)
 ,p_internal_uid=>24384870553083496805
 );
 wwv_flow_imp.component_end;
