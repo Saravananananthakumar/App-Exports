@@ -45,7 +45,7 @@ wwv_imp_workspace.create_flow(
 ,p_substitution_value_01=>'Git Automation'
 ,p_file_prefix=>nvl(wwv_flow_application_install.get_static_app_file_prefix,'')
 ,p_files_version=>2461390072516
-,p_version_scn=>'15871607796282'
+,p_version_scn=>'15871644597448'
 ,p_print_server_type=>'INSTANCE'
 ,p_file_storage=>'DB'
 ,p_is_pwa=>'Y'
