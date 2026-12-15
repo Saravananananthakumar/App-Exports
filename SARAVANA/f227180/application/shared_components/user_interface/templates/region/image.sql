@@ -1,0 +1,282 @@
+prompt --application/shared_components/user_interface/templates/region/image
+begin
+--   Manifest
+--     REGION TEMPLATE: image
+--   Manifest End
+wwv_flow_imp.component_begin (
+ p_version_yyyy_mm_dd=>'2026.04.07'
+,p_release=>'26.2.2'
+,p_default_workspace_id=>24127997345443852773
+,p_default_application_id=>227180
+,p_default_id_offset=>0
+,p_default_owner=>'WKSP_SARAVANA'
+);
+wwv_flow_imp_shared.create_plug_template(
+ p_id=>wwv_flow_imp.id(108686499852953376331)
+,p_layout=>'TABLE'
+,p_template=>'<div id="#REGION_STATIC_ID#" class="t-ImageRegion #REGION_CSS_CLASSES#" #REGION_LANDMARK_ATTRIBUTES# #REGION_ATTRIBUTES#><img src="#REGION_IMAGE_URL#" alt="#REGION_IMAGE_ALT_TEXT#" #REGION_IMAGE_ATTRIBUTES# /></div>'
+,p_page_plug_template_name=>'Image'
+,p_static_id=>'image'
+,p_internal_name=>'IMAGE'
+,p_theme_id=>42
+,p_theme_class_id=>21
+,p_preset_template_options=>'t-ImageRegion--auto:t-ImageRegion--cover:t-ImageRegion--square:t-ImageRegion--noFilter'
+,p_default_label_alignment=>'RIGHT'
+,p_default_field_alignment=>'LEFT'
+,p_reference_id=>wwv_imp_util.get_subscription_id(1673953645642781634,2540,'image',8842,null,'universal-theme')
+,p_translate_this_template=>'N'
+);
+wwv_flow_imp_shared.create_template_option(
+ p_id=>wwv_flow_imp.id(108686502153068376332)
+,p_theme_id=>42
+,p_name=>'IMAGE_STRETCH'
+,p_static_id=>'image-stretch'
+,p_display_name=>'Image Stretch'
+,p_display_sequence=>1
+,p_region_template_id=>wwv_flow_imp.id(108686499852953376331)
+,p_css_classes=>'t-ImageRegion--stretch'
+,p_template_types=>'REGION'
+);
+wwv_flow_imp_shared.create_template_option(
+ p_id=>wwv_flow_imp.id(108686500953624376332)
+,p_theme_id=>42
+,p_name=>'FILTER_BLUR'
+,p_static_id=>'filter-blur'
+,p_display_name=>'Blur'
+,p_display_sequence=>430
+,p_region_template_id=>wwv_flow_imp.id(108686499852953376331)
+,p_css_classes=>'t-ImageRegion--blur'
+,p_group_id=>wwv_flow_imp.id(108686500774189376331)
+,p_template_types=>'REGION'
+);
+wwv_flow_imp_shared.create_template_option(
+ p_id=>wwv_flow_imp.id(108686501179948376332)
+,p_theme_id=>42
+,p_name=>'FILTER_GRAYSCALE'
+,p_static_id=>'filter-grayscale'
+,p_display_name=>'Grayscale'
+,p_display_sequence=>410
+,p_region_template_id=>wwv_flow_imp.id(108686499852953376331)
+,p_css_classes=>'t-ImageRegion--grayscale'
+,p_group_id=>wwv_flow_imp.id(108686500774189376331)
+,p_template_types=>'REGION'
+);
+wwv_flow_imp_shared.create_template_option(
+ p_id=>wwv_flow_imp.id(108686501375028376332)
+,p_theme_id=>42
+,p_name=>'FILTER_INVERT'
+,p_static_id=>'filter-invert'
+,p_display_name=>'Invert'
+,p_display_sequence=>440
+,p_region_template_id=>wwv_flow_imp.id(108686499852953376331)
+,p_css_classes=>'t-ImageRegion--invert'
+,p_group_id=>wwv_flow_imp.id(108686500774189376331)
+,p_template_types=>'REGION'
+);
+wwv_flow_imp_shared.create_template_option(
+ p_id=>wwv_flow_imp.id(108686501526864376332)
+,p_theme_id=>42
+,p_name=>'FILTER_NONE'
+,p_static_id=>'filter-none'
+,p_display_name=>'None'
+,p_display_sequence=>400
+,p_region_template_id=>wwv_flow_imp.id(108686499852953376331)
+,p_css_classes=>'t-ImageRegion--noFilter'
+,p_group_id=>wwv_flow_imp.id(108686500774189376331)
+,p_template_types=>'REGION'
+);
+wwv_flow_imp_shared.create_template_option(
+ p_id=>wwv_flow_imp.id(108686501713045376332)
+,p_theme_id=>42
+,p_name=>'FILTER_SATURATE'
+,p_static_id=>'filter-saturate'
+,p_display_name=>'Saturate'
+,p_display_sequence=>450
+,p_region_template_id=>wwv_flow_imp.id(108686499852953376331)
+,p_css_classes=>'t-ImageRegion--saturate'
+,p_group_id=>wwv_flow_imp.id(108686500774189376331)
+,p_template_types=>'REGION'
+);
+wwv_flow_imp_shared.create_template_option(
+ p_id=>wwv_flow_imp.id(108686501910586376332)
+,p_theme_id=>42
+,p_name=>'FILTER_SEPIA'
+,p_static_id=>'filter-sepia'
+,p_display_name=>'Sepia'
+,p_display_sequence=>420
+,p_region_template_id=>wwv_flow_imp.id(108686499852953376331)
+,p_css_classes=>'t-ImageRegion--sepia'
+,p_group_id=>wwv_flow_imp.id(108686500774189376331)
+,p_template_types=>'REGION'
+);
+wwv_flow_imp_shared.create_template_option(
+ p_id=>wwv_flow_imp.id(108686502782362376332)
+,p_theme_id=>42
+,p_name=>'RATIO_1_1'
+,p_static_id=>'ratio-1-1'
+,p_display_name=>'1:1 (Square)'
+,p_display_sequence=>110
+,p_region_template_id=>wwv_flow_imp.id(108686499852953376331)
+,p_css_classes=>'t-ImageRegion--1x1'
+,p_group_id=>wwv_flow_imp.id(108686502365084376332)
+,p_template_types=>'REGION'
+);
+wwv_flow_imp_shared.create_template_option(
+ p_id=>wwv_flow_imp.id(108686502542348376332)
+,p_theme_id=>42
+,p_name=>'RATIO_16_9'
+,p_static_id=>'ratio-16-9'
+,p_display_name=>'16:9 (Widescreen)'
+,p_display_sequence=>120
+,p_region_template_id=>wwv_flow_imp.id(108686499852953376331)
+,p_css_classes=>'t-ImageRegion--16x9'
+,p_group_id=>wwv_flow_imp.id(108686502365084376332)
+,p_template_types=>'REGION'
+);
+wwv_flow_imp_shared.create_template_option(
+ p_id=>wwv_flow_imp.id(108686502969146376332)
+,p_theme_id=>42
+,p_name=>'RATIO_2_1'
+,p_static_id=>'ratio-2-1'
+,p_display_name=>'2:1 (Univisium)'
+,p_display_sequence=>140
+,p_region_template_id=>wwv_flow_imp.id(108686499852953376331)
+,p_css_classes=>'t-ImageRegion--2x1'
+,p_group_id=>wwv_flow_imp.id(108686502365084376332)
+,p_template_types=>'REGION'
+);
+wwv_flow_imp_shared.create_template_option(
+ p_id=>wwv_flow_imp.id(108686503164735376333)
+,p_theme_id=>42
+,p_name=>'RATIO_4_3'
+,p_static_id=>'ratio-4-3'
+,p_display_name=>'4:3 (Standard)'
+,p_display_sequence=>130
+,p_region_template_id=>wwv_flow_imp.id(108686499852953376331)
+,p_css_classes=>'t-ImageRegion--4x3'
+,p_group_id=>wwv_flow_imp.id(108686502365084376332)
+,p_template_types=>'REGION'
+);
+wwv_flow_imp_shared.create_template_option(
+ p_id=>wwv_flow_imp.id(108686503329827376333)
+,p_theme_id=>42
+,p_name=>'RATIO_AUTO'
+,p_static_id=>'ratio-auto'
+,p_display_name=>'Auto'
+,p_display_sequence=>100
+,p_region_template_id=>wwv_flow_imp.id(108686499852953376331)
+,p_css_classes=>'t-ImageRegion--auto'
+,p_group_id=>wwv_flow_imp.id(108686502365084376332)
+,p_template_types=>'REGION'
+);
+wwv_flow_imp_shared.create_template_option(
+ p_id=>wwv_flow_imp.id(108686503722858376333)
+,p_theme_id=>42
+,p_name=>'SCALE_CONTAIN'
+,p_static_id=>'scale-contain'
+,p_display_name=>'Contain'
+,p_display_sequence=>200
+,p_region_template_id=>wwv_flow_imp.id(108686499852953376331)
+,p_css_classes=>'t-ImageRegion--contain'
+,p_group_id=>wwv_flow_imp.id(108686503520490376333)
+,p_template_types=>'REGION'
+);
+wwv_flow_imp_shared.create_template_option(
+ p_id=>wwv_flow_imp.id(108686503917479376333)
+,p_theme_id=>42
+,p_name=>'SCALE_COVER'
+,p_static_id=>'scale-cover'
+,p_display_name=>'Cover'
+,p_display_sequence=>210
+,p_region_template_id=>wwv_flow_imp.id(108686499852953376331)
+,p_css_classes=>'t-ImageRegion--cover'
+,p_group_id=>wwv_flow_imp.id(108686503520490376333)
+,p_template_types=>'REGION'
+);
+wwv_flow_imp_shared.create_template_option(
+ p_id=>wwv_flow_imp.id(108686504140834376333)
+,p_theme_id=>42
+,p_name=>'SCALE_DOWN'
+,p_static_id=>'scale-down'
+,p_display_name=>'Scale Down'
+,p_display_sequence=>230
+,p_region_template_id=>wwv_flow_imp.id(108686499852953376331)
+,p_css_classes=>'t-ImageRegion--scale-down'
+,p_group_id=>wwv_flow_imp.id(108686503520490376333)
+,p_template_types=>'REGION'
+);
+wwv_flow_imp_shared.create_template_option(
+ p_id=>wwv_flow_imp.id(108686504310079376333)
+,p_theme_id=>42
+,p_name=>'SCALE_FILL'
+,p_static_id=>'scale-fill'
+,p_display_name=>'Fill'
+,p_display_sequence=>220
+,p_region_template_id=>wwv_flow_imp.id(108686499852953376331)
+,p_css_classes=>'t-ImageRegion--fill'
+,p_group_id=>wwv_flow_imp.id(108686503520490376333)
+,p_template_types=>'REGION'
+);
+wwv_flow_imp_shared.create_template_option(
+ p_id=>wwv_flow_imp.id(108686504781611376334)
+,p_theme_id=>42
+,p_name=>'SHAPE_CIRCLE'
+,p_static_id=>'shape-circle'
+,p_display_name=>'Circle'
+,p_display_sequence=>320
+,p_region_template_id=>wwv_flow_imp.id(108686499852953376331)
+,p_css_classes=>'t-ImageRegion--circle'
+,p_group_id=>wwv_flow_imp.id(108686504544366376333)
+,p_template_types=>'REGION'
+);
+wwv_flow_imp_shared.create_template_option(
+ p_id=>wwv_flow_imp.id(108686504962378376334)
+,p_theme_id=>42
+,p_name=>'SHAPE_ROUNDED'
+,p_static_id=>'shape-rounded'
+,p_display_name=>'Rounded'
+,p_display_sequence=>310
+,p_region_template_id=>wwv_flow_imp.id(108686499852953376331)
+,p_css_classes=>'t-ImageRegion--rounded'
+,p_group_id=>wwv_flow_imp.id(108686504544366376333)
+,p_template_types=>'REGION'
+);
+wwv_flow_imp_shared.create_template_option(
+ p_id=>wwv_flow_imp.id(108686505130677376334)
+,p_theme_id=>42
+,p_name=>'SHAPE_SQUARE'
+,p_static_id=>'shape-square'
+,p_display_name=>'Square'
+,p_display_sequence=>300
+,p_region_template_id=>wwv_flow_imp.id(108686499852953376331)
+,p_css_classes=>'t-ImageRegion--square'
+,p_group_id=>wwv_flow_imp.id(108686504544366376333)
+,p_template_types=>'REGION'
+);
+wwv_flow_imp_shared.create_plug_tmpl_display_point(
+ p_id=>wwv_flow_imp.id(108686500164420376331)
+,p_plug_template_id=>wwv_flow_imp.id(108686499852953376331)
+,p_name=>'Region Body'
+,p_placeholder=>'BODY'
+,p_apexlang_name=>'regionBody'
+,p_has_grid_support=>false
+,p_has_region_support=>false
+,p_has_item_support=>false
+,p_has_button_support=>false
+,p_glv_new_row=>true
+);
+wwv_flow_imp_shared.create_plug_tmpl_display_point(
+ p_id=>wwv_flow_imp.id(108686500472191376331)
+,p_plug_template_id=>wwv_flow_imp.id(108686499852953376331)
+,p_name=>'Sub Regions'
+,p_placeholder=>'SUB_REGIONS'
+,p_apexlang_name=>'subRegions'
+,p_has_grid_support=>false
+,p_has_region_support=>true
+,p_has_item_support=>false
+,p_has_button_support=>false
+,p_glv_new_row=>true
+);
+wwv_flow_imp.component_end;
+end;
+/
